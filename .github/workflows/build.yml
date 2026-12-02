@@ -1,0 +1,142 @@
+# Builds the Growth Radar desktop app for Windows, macOS (Apple Silicon and Intel) and Linux, and
+# publishes it as a release of this repo.
+#
+# Run it from Actions -> Build desktop app -> Run workflow:
+#   - version empty: only builds, and keeps the files as workflow artifacts for 7 days (to test);
+#   - version set (e.g. v1.0.0): also publishes them as the latest release. File names never change,
+#     so ".../releases/latest/download/<file>" links (the website's download page) get the newest.
+#
+# The source is the private repo adeel-raytech/growth-radar, read with a read-only deploy key
+# (secret SOURCE_DEPLOY_KEY). Builds start from a clean checkout: no .env, so no API key can get in.
+# The app asks the Growth Radar website for AI; the key stays in Netlify.
+# Builds are unsigned: Windows SmartScreen and macOS Gatekeeper warn the first time.
+
+name: Build desktop app
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release version, e.g. v1.0.0 (empty = build only, no release)'
+        required: false
+        default: ''
+      ref:
+        description: 'Branch, tag or commit of adeel-raytech/growth-radar to build'
+        required: true
+        default: 'desktop-release'
+
+permissions:
+  contents: write
+
+env:
+  SOURCE_REPO: adeel-raytech/growth-radar
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, asset: GrowthRadar-windows-x64.exe }
+          - { os: macos-latest, asset: GrowthRadar-macos-apple-silicon.dmg }
+          - { os: macos-15-intel, asset: GrowthRadar-macos-intel.dmg }
+          - { os: ubuntu-22.04, asset: GrowthRadar-linux-x64 }
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          repository: ${{ env.SOURCE_REPO }}
+          ref: ${{ inputs.ref }}
+          ssh-key: ${{ secrets.SOURCE_DEPLOY_KEY }}
+          persist-credentials: false
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.14'
+
+      - uses: astral-sh/setup-uv@v7
+
+      - name: Install dependencies
+        env:
+          UV_PYTHON_PREFERENCE: only-system
+        run: uv sync --locked --group build --python "$(which python)"
+
+      - name: Generate the sample data (seed 42)
+        run: uv run growth-radar-generate
+
+      - name: Tests
+        env:
+          GROWTH_RADAR_AI_URL: 'off'
+        run: uv run pytest -q
+
+      - name: Build
+        run: uv run --group build python packaging/build.py
+
+      - name: Package
+        run: |
+          mkdir -p out
+          case "$RUNNER_OS" in
+            Windows) mv dist/GrowthRadar.exe "out/${{ matrix.asset }}" ;;
+            Linux)   mv dist/GrowthRadar "out/${{ matrix.asset }}"; chmod +x "out/${{ matrix.asset }}" ;;
+            macOS)
+              mkdir dmg && mv dist/GrowthRadar.app "dmg/Growth Radar.app" && ln -s /Applications dmg/Applications
+              hdiutil create -volname "Growth Radar" -srcfolder dmg -ov -format UDZO "out/${{ matrix.asset }}" ;;
+          esac
+          ls -lh out
+
+      - name: Start-up check
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq xvfb libxcb-cursor0 libegl1 libxkbcommon-x11-0 \
+            libxcb-icccm4 libxcb-keysyms1 libxcb-shape0 libxcb-render-util0 libxcb-image0 > /dev/null
+          mkdir -p /tmp/run && cd /tmp/run
+          GROWTH_RADAR_AI_URL=off timeout 90 xvfb-run -a "$GITHUB_WORKSPACE/out/${{ matrix.asset }}" > app.log 2>&1 &
+          for i in $(seq 80); do grep -q "ready to go" app.log && break; sleep 1; done
+          cat app.log
+          port=$(grep -oE '127.0.0.1:[0-9]+' app.log | head -1 | cut -d: -f2)
+          curl -sf "http://127.0.0.1:$port/alerts" | grep -oE '[0-9]+ of [0-9]+ alerts'
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: ${{ matrix.asset }}
+          path: out/${{ matrix.asset }}
+          retention-days: 7
+
+  release:
+    if: inputs.version != ''
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v6
+        with:
+          path: out
+          merge-multiple: true
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          ls -lh out
+          cat > notes.md <<'EOF'
+          Growth Radar desktop app. All data is synthetic.
+
+          | System | File |
+          |---|---|
+          | Windows 10/11 (64-bit) | GrowthRadar-windows-x64.exe |
+          | macOS, Apple Silicon (M1 and later) | GrowthRadar-macos-apple-silicon.dmg |
+          | macOS, Intel | GrowthRadar-macos-intel.dmg |
+          | Linux (64-bit) | GrowthRadar-linux-x64 |
+
+          These builds are not signed yet:
+          - **Windows:** if SmartScreen warns, click **More info**, then **Run anyway**.
+          - **macOS:** open the .dmg and drag Growth Radar to Applications. The first time, right-click it
+            and choose **Open** (or System Settings > Privacy & Security > **Open Anyway**).
+          - **Linux:** `chmod +x GrowthRadar-linux-x64` and run it. Needs a desktop session; on Ubuntu, if it
+            does not start: `sudo apt install libxcb-cursor0`.
+          EOF
+          gh release create "$VERSION" out/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "Growth Radar $VERSION" --notes-file notes.md --latest
