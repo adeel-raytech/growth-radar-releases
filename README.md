@@ -8,7 +8,7 @@ The website, with a download page for your system: https://growth-radar-web.netl
 | Windows 10/11 (64-bit) | [GrowthRadar-windows-x64.exe](https://github.com/adeel-raytech/growth-radar-releases/releases/latest/download/GrowthRadar-windows-x64.exe) |
 | macOS, Apple Silicon (M1 and later) | [GrowthRadar-macos-apple-silicon.dmg](https://github.com/adeel-raytech/growth-radar-releases/releases/latest/download/GrowthRadar-macos-apple-silicon.dmg) |
 | macOS, Intel | [GrowthRadar-macos-intel.dmg](https://github.com/adeel-raytech/growth-radar-releases/releases/latest/download/GrowthRadar-macos-intel.dmg) |
-| Linux (64-bit) | [GrowthRadar-linux-x64](https://github.com/adeel-raytech/growth-radar-releases/releases/latest/download/GrowthRadar-linux-x64) |
+| Linux (64-bit) | [GrowthRadar-linux-x64.AppImage](https://github.com/adeel-raytech/growth-radar-releases/releases/latest/download/GrowthRadar-linux-x64.AppImage) |
 
 The builds are not signed yet, so Windows and macOS warn the first time; see the release notes.
 
