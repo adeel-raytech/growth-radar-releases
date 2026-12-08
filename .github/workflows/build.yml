@@ -58,6 +58,7 @@ jobs:
           persist-credentials: false
 
       - uses: actions/setup-python@v6
+        id: python
         with:
           python-version: '3.14'
 
@@ -70,7 +71,8 @@ jobs:
       - name: Install dependencies
         env:
           UV_PYTHON_PREFERENCE: only-system
-        run: uv sync --locked --group build --python "$(which python)"
+        # the exact interpreter path (with .exe on Windows, which `which python` leaves out)
+        run: uv sync --locked --group build --python '${{ steps.python.outputs.python-path }}'
 
       - name: Generate the sample data (seed 42)
         run: uv run growth-radar-generate
