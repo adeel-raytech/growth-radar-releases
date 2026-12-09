@@ -1,0 +1,72 @@
+# Publishes the files an earlier "Build desktop app" run already built, as a release of this repo,
+# without building again. Use it when a build run produced some files but did not publish (for
+# example one runner never came): the files are copied on GitHub, nothing passes through a laptop.
+#
+# Run it from Actions -> Publish built files -> Run workflow, with the build run's id (the number in
+# its URL, .../actions/runs/<id>) and the version. The build run's files are kept for 7 days.
+# Only the files that run built are published; the release notes list exactly those. The website's
+# download page offers only the files in the latest release, so a missing one just has no button.
+
+name: Publish built files
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: 'Id of the "Build desktop app" run whose files to publish'
+        required: true
+      version:
+        description: 'Release version, e.g. v1.0.1'
+        required: true
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v6
+        with:
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ github.token }}
+          path: out
+          pattern: GrowthRadar-*
+          merge-multiple: true
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          ls -lh out
+          row() { [ -f "out/$2" ] && echo "| $1 | $2 |" || true; }
+          {
+            echo 'Growth Radar desktop app. All data is synthetic.'
+            echo
+            echo '| System | File |'
+            echo '|---|---|'
+            row 'Windows 10/11 (64-bit)' GrowthRadar-windows-x64.exe
+            row 'macOS, Apple Silicon (M1 and later)' GrowthRadar-macos-apple-silicon.dmg
+            row 'macOS, Intel' GrowthRadar-macos-intel.dmg
+            row 'Linux (64-bit)' GrowthRadar-linux-x64.AppImage
+            echo
+            if [ -f out/GrowthRadar-macos-intel.dmg ] && [ ! -f out/GrowthRadar-macos-apple-silicon.dmg ]; then
+              echo 'The macOS Apple Silicon build comes in a later release. Until then, the Intel build also runs on'
+              echo 'Apple Silicon Macs through Rosetta 2 (macOS offers to install it the first time).'
+              echo
+            fi
+            cat <<'EOF'
+          These builds are not signed yet:
+          - **Windows:** if SmartScreen warns, click **More info**, then **Run anyway**.
+          - **macOS:** open the .dmg and drag Growth Radar to Applications. The first time, right-click it
+            and choose **Open** (or System Settings > Privacy & Security > **Open Anyway**).
+          - **Linux:** make it executable (`chmod +x GrowthRadar-linux-x64.AppImage`, or Properties >
+            Allow executing) and run it. Nothing else to install: Ubuntu 22.04 or newer, Debian 12 or newer,
+            Fedora, Arch and others (64-bit, with a desktop session).
+          EOF
+          } | sed 's/^          //' > notes.md
+          cat notes.md
+          gh release create "$VERSION" out/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "Growth Radar $VERSION" --notes-file notes.md --latest
